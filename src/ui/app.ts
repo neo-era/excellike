@@ -1,3 +1,4 @@
+import { formulaRefs } from './refs';
 import { MAX_COLS, MAX_ROWS, parseRange, rangeToA1, toA1, type Range } from '../core/address';
 import { quoteSheet, shiftFormula } from '../core/formula';
 import { Workbook, type Style } from '../core/workbook';
@@ -3097,6 +3098,7 @@ class CellEditor implements EditHost {
       if (!keepValue) this.ta.setSelectionRange(this.ta.value.length, this.ta.value.length);
     }
     this.updateAc();
+    this.hiRefs();
   }
   commit(dr: number, dc: number): boolean {
     if (!this.editing) { if (dr || dc) this.grid.moveActive(dr, dc); return true; }
@@ -3129,6 +3131,7 @@ class CellEditor implements EditHost {
   private finish() {
     this.editing = false;
     this.pref = null;
+    this.hiRefs();
     this.closeAc();
     this.ta.classList.add('idle');
     this.ta.classList.remove('mirror');
@@ -3246,7 +3249,16 @@ class CellEditor implements EditHost {
     if (inf) this.app.setMode(inf[1]);
   }
 
-  private mirror(from: 'cell' | 'bar') { if (from === 'cell') this.fx.value = this.ta.value; else this.ta.value = this.fx.value; }
+  private mirror(from: 'cell' | 'bar') { if (from === 'cell') this.fx.value = this.ta.value; else this.ta.value = this.fx.value; this.hiRefs(); }
+  /** tô viền màu các ô/vùng mà công thức đang gõ tham chiếu tới (như Excel) */
+  private hiRefs() {
+    const g = this.grid;
+    const list = this.editing ? formulaRefs(this.el.value) : [];
+    const next = list.map((x) => ({ sheet: x.sheet === null ? this.at.s : this.wb.sheetIdByName(x.sheet) ?? -1, range: x.range, color: x.color })).filter((x) => x.sheet >= 0);
+    if (JSON.stringify(next) === JSON.stringify(g.refHi)) return;
+    g.refHi = next;
+    g.invalidate();
+  }
   private onInput(from: 'cell' | 'bar') {
     if (!this.editing) {
       if (from === 'cell') {

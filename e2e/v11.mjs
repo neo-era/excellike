@@ -78,6 +78,16 @@ ok(fit.h1[1] >= Math.max(60, fit.need1[1]), 'hàng đặt cao tay không bị co
 ok(fit.h2[0] === fit.h0[0], 'nới rộng cột: hàng tự động co lại như cũ');
 ok(fit.h2[1] === 60, 'nới rộng cột: hàng đặt cao tay trở về đúng chiều cao đã đặt (60) ' + JSON.stringify(fit.h2));
 ok(fit.h3[0] === fit.h1[0] && fit.h3[1] === 120, 'một lần Hoàn tác trả cả độ rộng cột và chiều cao hàng');
+// 1.1.3: gõ công thức → các ô/vùng được trỏ tới có viền màu như Excel
+await X(() => { const x = window.__xl, s = x.grid.sheet; x.wb.setInput(s, 4, 5, '327793929'); x.grid.select(40, 7); });
+await page.keyboard.type('=F5+SUM(A41:B43)*F5');
+await wait(150);
+const hi = await X(() => window.__xl.grid.refHi.map((h) => [h.range.r1, h.range.c1, h.range.r2, h.range.c2, h.color]));
+ok(hi.length === 3 && hi[0][4] === hi[2][4] && hi[0][4] !== hi[1][4] && hi[1].slice(0, 4).join() === '40,0,42,1', 'tham chiếu có viền màu (cùng ô cùng màu): ' + JSON.stringify(hi));
+await page.screenshot({ path: OUT + 'v11-refcolors.png' });
+await page.keyboard.press('Enter');
+await wait(100);
+ok(await X(() => window.__xl.grid.refHi.length === 0), 'nhập xong thì bỏ viền màu');
 console.log(`v11: ${pass} đạt, ${fail} lỗi, ${errors.length} lỗi trang`);
 await browser.close();
 try { process.kill(-srv.pid); } catch { /* đã tắt */ }

@@ -59,6 +59,8 @@ export class Grid {
   objMode = 0;
   /** khung nét đứt của Chổi định dạng (không đụng bảng tạm) */
   marquee: { sheet: number; range: Range } | null = null;
+  /** các vùng đang được công thức đang gõ tham chiếu tới: viền màu như Excel */
+  refHi: { sheet: number; range: Range; color: string }[] = [];
   zoom = 1;
   gridlines = true;
   readonly scroller: HTMLDivElement;
@@ -1043,6 +1045,21 @@ export class Grid {
       ctx.save(); ctx.fillStyle = C.accent; ctx.globalAlpha = 0.12;
       if (rowIn) { if (colIn) { ctx.fillRect(0, a.y, a.x, a.h); ctx.fillRect(a.x + a.w, a.y, W, a.h); } else ctx.fillRect(0, a.y, W, a.h); }
       if (colIn) { if (rowIn) { ctx.fillRect(a.x, 0, a.w, a.y); ctx.fillRect(a.x, a.y + a.h, a.w, H); } else ctx.fillRect(a.x, 0, a.w, H); }
+      ctx.restore();
+    }
+    // tham chiếu của công thức đang gõ: tô nhạt + viền màu + 4 ô vuông ở góc (như Excel)
+    for (const h of this.refHi) {
+      if (h.sheet !== this.sheet) continue;
+      const q = h.range;
+      const rx1 = this.sx(q.c1), ry1 = this.sy(q.r1), rx2 = this.sx(q.c2) + this.colWpx(q.c2), ry2 = this.sy(q.r2) + this.rowHpx(q.r2);
+      if (rx2 < 0 || ry2 < 0 || rx1 > this.canvas.width || ry1 > this.canvas.height) continue;
+      ctx.save();
+      ctx.fillStyle = h.color; ctx.globalAlpha = 0.08; ctx.fillRect(rx1, ry1, rx2 - rx1, ry2 - ry1);
+      ctx.globalAlpha = 1; ctx.strokeStyle = h.color; ctx.lineWidth = Math.max(1.5, 1.5 * z); ctx.setLineDash([]);
+      ctx.strokeRect(Math.round(rx1) + 1, Math.round(ry1) + 1, Math.round(rx2 - rx1) - 2, Math.round(ry2 - ry1) - 2);
+      const k = Math.max(4, 5 * z);
+      ctx.fillStyle = h.color;
+      for (const [px, py] of [[rx1, ry1], [rx2, ry1], [rx1, ry2], [rx2, ry2]]) ctx.fillRect(px - k / 2, py - k / 2, k, k);
       ctx.restore();
     }
     // vùng copy (viền nét đứt)
