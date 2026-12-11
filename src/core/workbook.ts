@@ -1,4 +1,5 @@
 import { DynamicOffsetPlugin, offsetIn, offsetOut } from './offset';
+import { patchFastCriteria } from './fastcrit';
 import { DEFAULT_ALLOW, type PwHash, type ProtectAllow, type SheetProtect } from './protect';
 import { DynArrayPlugin, DYN_NAMES, fitRegistry } from './dynarray';
 import { LambdaPlugin, LAMBDA_NAMES, patchInterpreter, lamIn, lamOut, callCase, CALC_MSG } from './lambda';
@@ -334,6 +335,7 @@ function ensurePlugins() {
   try {
     const probe: any = HyperFormula.buildEmpty(HF_CONFIG);
     patchInterpreter(Object.getPrototypeOf(probe._evaluator.interpreter));
+    patchFastCriteria(Object.getPrototypeOf(probe._evaluator), (HyperFormula.getFunctionPlugin('SUMIFS') as any)?.prototype, (v: any) => (v !== null && typeof v === 'object' && 'val' in v && 'format' in v ? v.val : v));
     const proto = Object.getPrototypeOf(probe._evaluator.interpreter.arithmeticHelper.dateTimeHelper);
     const orig = proto.dateStringToDateNumber;
     if (orig && !orig.__fast) {
@@ -1077,9 +1079,28 @@ export class Workbook {
     // lặp tới khi ổn định; theo dõi từng ô: ô đã ổn định / ô cứ lớn dần (vòng không hội tụ, vd A10 = A10 + 1 thì không dừng sớm,
     // A11 = SUM(A1:A11) thì bước nhảy tăng dần → dừng sớm)
     const dl = new Map<string, number>(), gr = new Map<string, number>();
+    const hist: unknown[][] = [];
+    // các ô vòng mà mỗi ô đọc tới (để bỏ qua ô có đầu vào không đổi)
+    const depsOf = new Map<string, string[]>();
+    for (const d of D) {
+      const ks: string[] = [];
+      for (const p of d.parts) {
+        if (typeof p === 'string') continue;
+        if ((p.r2 - p.r1 + 1) * (p.c2 - p.c1 + 1) > 5000) { ks.push('*'); continue; }
+        for (let r = p.r1; r <= p.r2; r++) for (let c = p.c1; c <= p.c2; c++) { const k = p.s + ':' + r + ':' + c; if (inD.has(k)) ks.push(k); }
+      }
+      depsOf.set(d.k, ks);
+    }
+    const lastEval = new Map<string, number>(), changedAt = new Map<string, number>([['*', Number.MAX_SAFE_INTEGER]]);
+    let tick = 0;
+    const volatileLoop = D.some((d) => /\b(RAND|RANDBETWEEN|RANDARRAY|NOW|TODAY)\s*\(/i.test(d.parts.map((p) => (typeof p === 'string' ? p : '')).join('')));
     for (let it = 0; it < Math.max(1, IT.count); it++) {
       let change = 0;
       for (const d of D) {
+        // ô không có ô vòng nào nó đọc đổi giá trị kể từ lần tính trước → kết quả như cũ, khỏi tính lại (giữ nguyên thứ tự Gauss–Seidel)
+        const le = lastEval.get(d.k);
+        if (le !== undefined && !volatileLoop && depsOf.get(d.k)!.every((k) => (changedAt.get(k) ?? -1) < le)) { dl.set(d.k, 0); gr.set(d.k, 0); continue; }
+        lastEval.set(d.k, ++tick);
         let v: any;
         try { v = this.hf.calculateFormula(build(d.parts), d.s); } catch { v = this.hf.getCellValue(this.A(d.s, d.r, d.c)); }
         if (Array.isArray(v)) v = v[0]?.[0] ?? null;
@@ -1089,10 +1110,26 @@ export class Workbook {
         gr.set(d.k, pd !== undefined && delta > pd * 1.0001 && delta >= IT.delta ? (gr.get(d.k) ?? 0) + 1 : 0);
         dl.set(d.k, delta);
         if (delta > change) change = delta;
+        if (delta !== 0) changedAt.set(d.k, ++tick);
         this.over.set(d.k, v);
       }
       if (change < IT.delta) break;
       if (!this.iterate.on && it >= 3 && D.every((d) => (dl.get(d.k) ?? 0) < IT.delta || (gr.get(d.k) ?? 0) >= 3)) break;
+      // dao động tuần hoàn (vd ROUND làm giá trị lật qua lại ±1 mãi): trạng thái lặp lại đúng như p vòng trước →
+      // các vòng còn lại chỉ lặp chu kỳ đó; nhảy thẳng tới trạng thái của vòng cuối như Excel tính đủ số vòng
+      const st = D.map((d) => this.over.get(d.k));
+      hist.push(st); if (hist.length > 5) hist.shift();
+      const last = Math.max(1, IT.count) - 1;
+      let jumped = false;
+      // chỉ khi bật Tính lặp (tắt thì cách đánh dấu ô không hội tụ cần đủ các vòng); không áp khi có hàm ngẫu nhiên/thời gian
+      for (let p = 1; p <= 4 && hist.length > p && this.iterate.on && !volatileLoop; p++) {
+        const prev = hist[hist.length - 1 - p];
+        if (!st.every((v, i) => v === prev[i] || (v && prev[i] && typeof v === 'object' && (v as any).type === (prev[i] as any).type))) continue;
+        const phase = hist[hist.length - 1 - p + ((last - it) % p)];
+        D.forEach((d, i) => this.over.set(d.k, phase[i]));
+        jumped = true; break;
+      }
+      if (jumped) break;
     }
     // Tính lặp tắt: chỉ các ô không ổn định (và ô đọc chúng) hiện #CYCLE!; vòng khác vẫn ra số
     if (!this.iterate.on) {
@@ -3661,11 +3698,13 @@ export function compileRefs(f: string, sheetOf: (name: string | undefined) => nu
   return out;
 }
 /** Giá trị → hằng trong công thức (dấu thập phân “,” như cấu hình) */
+// dựng một lần (toLocaleString với tuỳ chọn tạo bộ định dạng mới ở mỗi lần gọi — rất chậm khi tính lặp)
+const LIT_NF = new Intl.NumberFormat('en-US', { useGrouping: false, maximumSignificantDigits: 15 });
 function lit(v: unknown, inArray = false): string {
   if (v === null || v === undefined || v === '') return '0';
   if (typeof v === 'number') {
     if (!isFinite(v)) return '0';
-    return v.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 15 }).replace('.', ',');
+    return LIT_NF.format(v).replace('.', ',');
   }
   if (typeof v === 'boolean') return inArray ? (v ? 'TRUE' : 'FALSE') : v ? 'TRUE()' : 'FALSE()';
   if (typeof v === 'string') return '"' + v.replace(/"/g, '""') + '"';
