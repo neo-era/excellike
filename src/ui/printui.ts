@@ -9,6 +9,7 @@ import type { Workbook } from '../core/workbook';
 import { chartPng } from './chartdraw';
 import { desk } from './files';
 import { ic } from './icons';
+import { tr, lang } from './i18n';
 
 export function chartImgs(wb: Workbook, s: number): ChartImg[] {
   return wb.meta(s).charts.map((ch) => ({ src: ch.type === 'pic' && ch.img ? ch.img : chartPng(ch, chartData(wb, ch)), w: ch.w, h: ch.h, anchor: ch.anchor }));
@@ -188,6 +189,71 @@ export class PrintPage {
     const fw = this.frame.clientWidth - 32, fh = this.frame.clientHeight - 32;
     const z = this.zoomed ? 1 : Math.min(fw / r.width, fh / r.height, 1.4);
     d.body.style.zoom = String(Math.max(0.1, z));
+    if (this.margins) this.bindMarginDrag(d);
+  }
+  /** Hiện Lề: kéo các đường lề (trên/dưới/trái/phải, đầu trang/chân trang) để đổi lề — như Excel */
+  private bindMarginDrag(d: Document) {
+    if (!d.getElementById('mg-drag')) {
+      const st = d.createElement('style');
+      st.id = 'mg-drag';
+      st.textContent = `body.show-margins .mg i { pointer-events: auto; }
+body.show-margins .mg i[data-k=l], body.show-margins .mg i[data-k=r] { cursor: col-resize; width: 0; }
+body.show-margins .mg i[data-k=t], body.show-margins .mg i[data-k=b], body.show-margins .mg i[data-k=h], body.show-margins .mg i[data-k=f] { cursor: row-resize; height: 0; }
+body.show-margins .mg i::before { content: ''; position: absolute; inset: -5px; }
+body.show-margins .mg i::after { content: ''; position: absolute; width: 7px; height: 7px; background: #222; }
+body.show-margins .mg i[data-k=l]::after, body.show-margins .mg i[data-k=r]::after { top: -4px; left: -4px; }
+body.show-margins .mg i[data-k=t]::after, body.show-margins .mg i[data-k=b]::after, body.show-margins .mg i[data-k=h]::after, body.show-margins .mg i[data-k=f]::after { left: -4px; top: -4px; }
+body.show-margins .mg i[data-k=r]::after { left: -3px; } body.show-margins .mg i[data-k=b]::after, body.show-margins .mg i[data-k=f]::after { top: -3px; }
+body.show-margins .mg i.drag { border-color: #217346 !important; border-style: solid !important; }
+.mg-tip { position: fixed; z-index: 9; background: #fff; border: 1px solid #888; font: 12px 'Segoe UI', sans-serif; padding: 2px 6px; pointer-events: none; }`;
+      d.head.appendChild(st);
+    }
+    if ((d as any).__mgBound) return;
+    (d as any).__mgBound = true;
+    d.addEventListener('pointerdown', (e) => {
+      const el = (e.target as HTMLElement).closest?.('.mg i[data-k]') as HTMLElement | null;
+      const pg = el?.closest('.page') as HTMLElement | null;
+      if (!el || !pg) return;
+      e.preventDefault();
+      const k = el.dataset.k as 'l' | 'r' | 't' | 'b' | 'h' | 'f';
+      const sheet = pg.dataset.s !== undefined ? +pg.dataset.s : this.s;
+      const p0 = normPrint(this.host.wb.meta(sheet).print);
+      const W = parseFloat(pg.style.width) / 25.4, H = parseFloat(pg.style.height) / 25.4; // khổ giấy (inch)
+      const horiz = k === 'l' || k === 'r';
+      const mg = { ...p0.mg };
+      const tip = d.createElement('div'); tip.className = 'mg-tip'; d.body.appendChild(tip);
+      el.classList.add('drag');
+      el.setPointerCapture?.(e.pointerId);
+      const cmTxt = (v: number) => (Math.round(v * 2.54 * 100) / 100).toLocaleString(lang() === 'en' ? 'en-US' : 'vi-VN') + ' cm';
+      const NAME = { l: 'Lề trái', r: 'Lề phải', t: 'Lề trên', b: 'Lề dưới', h: 'Đầu trang', f: 'Chân trang' };
+      const move = (ev: PointerEvent) => {
+        const r = pg.getBoundingClientRect();
+        const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+        let v = k === 'l' ? fx * W : k === 'r' ? (1 - fx) * W : k === 't' || k === 'h' ? fy * H : (1 - fy) * H;
+        v = Math.round(v * 2.54 * 20) / 20 / 2.54; // bước 0,05 cm
+        // giữ vùng in tối thiểu 0,5 inch, lề không âm
+        const lim = horiz ? W - 0.5 - (k === 'l' ? mg.r : mg.l) : k === 't' ? H - 0.5 - mg.b : k === 'b' ? H - 0.5 - mg.t : H / 2;
+        v = Math.max(0, Math.min(lim, v));
+        if (k === 'h') v = Math.min(v, mg.t); // đầu trang không vượt lề trên, chân trang không vượt lề dưới (như Excel)
+        if (k === 'f') v = Math.min(v, mg.b);
+        mg[k] = v;
+        const pos = k === 'l' ? 'left' : k === 'r' ? 'right' : k === 't' || k === 'h' ? 'top' : 'bottom';
+        el.style[pos] = v + 'in';
+        tip.textContent = `${tr(NAME[k])}: ${cmTxt(v)}`;
+        tip.style.left = ev.clientX + 12 + 'px'; tip.style.top = ev.clientY + 12 + 'px';
+      };
+      move(e as PointerEvent);
+      const up = () => {
+        d.removeEventListener('pointermove', move); d.removeEventListener('pointerup', up); d.removeEventListener('pointercancel', up);
+        tip.remove(); el.classList.remove('drag');
+        if (JSON.stringify(mg) === JSON.stringify(p0.mg)) return;
+        const preset = (Object.entries(MARGIN_PRESETS).find(([, v]) => JSON.stringify(v) === JSON.stringify(mg))?.[0] ?? 'custom') as NPrint['margins'];
+        const n = storePrint({ ...p0, margins: preset, mg });
+        try { this.host.wb.setPrint(sheet, n); } catch (err) { this.host.toast((err as Error).message, 'err'); }
+        this.sync(); this.refresh();
+      };
+      d.addEventListener('pointermove', move); d.addEventListener('pointerup', up); d.addEventListener('pointercancel', up);
+    });
   }
   private range(): [number, number] | undefined {
     const a = parseInt(this.$<HTMLInputElement>('bs-from').value), b = parseInt(this.$<HTMLInputElement>('bs-to').value);

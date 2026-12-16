@@ -12,3 +12,4 @@ keymgr/release/
 keymgr/build/uninst-files.nsh
 *.xlsign
 signing*.json
+e2e/fixtures/tu-dieu-khien*.xlsx

@@ -181,8 +181,8 @@ function pageHtml(named: string, wb: Workbook, s: number, L: Layout, p: PageSpec
   };
   const hfx = hfFor(ps, ctx.idx ?? 1, ctx.page);
   const just = ps.center.h ? 'center' : 'flex-start', items = ps.center.v ? 'center' : 'flex-start';
-  const guides = `<div class="mg"><i style="left:${inch(mg.l)};top:0;bottom:0;border-left-width:1px"></i><i style="right:${inch(mg.r)};top:0;bottom:0;border-right-width:1px"></i><i style="top:${inch(mg.t)};left:0;right:0;border-top-width:1px"></i><i style="bottom:${inch(mg.b)};left:0;right:0;border-bottom-width:1px"></i><i style="top:${inch(mg.h)};left:0;right:0;border-top-width:1px;border-color:#b0b0b0"></i><i style="bottom:${inch(mg.f)};left:0;right:0;border-bottom-width:1px;border-color:#b0b0b0"></i></div>`;
-  return `<section class="page" data-n="${ctx.page}" data-i="${ctx.idx ?? 0}" style="width:${fmt(L.paper.wmm)}mm;height:${fmt(L.paper.hmm)}mm;page:${named}">`
+  const guides = `<div class="mg"><i data-k="l" style="left:${inch(mg.l)};top:0;bottom:0;border-left-width:1px"></i><i data-k="r" style="right:${inch(mg.r)};top:0;bottom:0;border-right-width:1px"></i><i data-k="t" style="top:${inch(mg.t)};left:0;right:0;border-top-width:1px"></i><i data-k="b" style="bottom:${inch(mg.b)};left:0;right:0;border-bottom-width:1px"></i><i data-k="h" style="top:${inch(mg.h)};left:0;right:0;border-top-width:1px;border-color:#b0b0b0"></i><i data-k="f" style="bottom:${inch(mg.f)};left:0;right:0;border-bottom-width:1px;border-color:#b0b0b0"></i></div>`;
+  return `<section class="page" data-n="${ctx.page}" data-i="${ctx.idx ?? 0}" data-s="${s}" style="width:${fmt(L.paper.wmm)}mm;height:${fmt(L.paper.hmm)}mm;page:${named}">`
     + hf(hfx.header, `top:${inch(mg.h)}`, 'h')
     + `<div class="bd" style="top:${inch(mg.t)};left:${inch(mg.l)};width:${fmt(L.avail.w)}px;height:${fmt(L.avail.h)}px;justify-content:${just};align-items:${items}"><div class="sc" style="zoom:${L.scale}">${t}</div></div>`
     + hf(hfx.footer, `bottom:${inch(mg.f)}`, 'f')

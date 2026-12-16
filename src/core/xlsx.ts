@@ -591,11 +591,13 @@ export async function readXlsxBook(buf: ArrayBuffer | Uint8Array): Promise<{ boo
     let fr: Range | null = afRef ? parseRef(afRef) : null;
     const rowH: [number, number][] = [];
     const hiddenRows: number[] = [];
+    const rowCustom: number[] = []; // hàng đặt cao tay (customHeight): không tự giãn khi mở
     for (const row of fd.rows) if (row.lv) olR[row.r] = Math.min(7, row.lv);
     for (const row of fd.rows) if (row.collapsed) olX.push(`r:${(olR[row.r] ?? 0) + 1}:${row.r}`);
     for (const row of fd.rows) {
       // hàng ẩn trong vùng lọc là do lọc → bỏ lọc sẽ hiện lại
       if (row.hidden) hiddenRows.push(row.r);
+      if (row.custom) rowCustom.push(row.r);
       if (row.ht && pt2px(row.ht) !== rowDef && pt2px(row.ht) > 0) rowH.push([row.r, pt2px(row.ht)]);
     }
     const view: any = ws.views?.[0];
@@ -639,7 +641,7 @@ export async function readXlsxBook(buf: ArrayBuffer | Uint8Array): Promise<{ boo
     tbls.forEach((t, i) => { t.id = i + 1 + sheets.reduce((n, x) => n + (x.tables?.length ?? 0), 0); });
     // nút lọc của bảng dùng bộ lọc trang tính khi trang chưa có
     if (!fr) { const t = tbls.find((x) => x.btn && x.header); if (t) fr = { r1: t.r1, c1: t.c1, r2: t.r2 - (t.totals ? 1 : 0), c2: t.c2 }; }
-    sheets.push({ ...(protBy.get(ws.name) ?? {}), sparks: sparksBy.get(ws.name), tables: tbls.length ? tbls : undefined, outline, name: ws.name, cells, styles, colW, rowH, freeze, colDef, rowDef, hiddenRows, hiddenCols, merges, cf, dv, filter: fr ? { range: fr, conds: {} } : null, print, breaks: breaksBySheet.get(ws.name), tabColor: tc, state: stateBy.get(ws.name) === 'veryHidden' ? 'veryHidden' : stateBy.get(ws.name) === 'hidden' || (ws as any).state === 'hidden' || (ws as any).state === 'veryHidden' ? 'hidden' : undefined, codeName: codeBy.get(ws.name), udf: udfBy.get(ws.name) });
+    sheets.push({ ...(protBy.get(ws.name) ?? {}), sparks: sparksBy.get(ws.name), tables: tbls.length ? tbls : undefined, outline, name: ws.name, cells, styles, colW, rowH, rowCustom: rowCustom.length ? rowCustom : undefined, freeze, colDef, rowDef, hiddenRows, hiddenCols, merges, cf, dv, filter: fr ? { range: fr, conds: {} } : null, print, breaks: breaksBySheet.get(ws.name), tabColor: tc, state: stateBy.get(ws.name) === 'veryHidden' ? 'veryHidden' : stateBy.get(ws.name) === 'hidden' || (ws as any).state === 'hidden' || (ws as any).state === 'veryHidden' ? 'hidden' : undefined, codeName: codeBy.get(ws.name), udf: udfBy.get(ws.name) });
   });
   if (!sheets.length) throw new Error('Tệp không có trang tính nào.');
   // danh sách dài do app ghi ra sheet ẩn → đưa về danh sách gõ sẵn

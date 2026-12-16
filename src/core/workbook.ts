@@ -777,7 +777,7 @@ export class Workbook {
     const snap = snapMeta(this.meta(id));
     const xBefore = this.snapRefs();
     let xAfter = xBefore;
-    const oOrder = [...this.order], nOrder = this.sheetIds().filter((x) => x !== id);
+    const oOrder = this.sheetIds(), nOrder = oOrder.filter((x) => x !== id); // thứ tự đầy đủ: Hoàn tác trả trang về đúng vị trí cũ
     this.record(() => this.hf.removeSheet(id), {
       undo: () => { restoreMeta(this.meta(id), snap); this.restoreRefs(xBefore); this.order = oOrder; },
       redo: () => { this.restoreRefs(xAfter); this.order = nOrder; },
@@ -1475,8 +1475,68 @@ export class Workbook {
       throw e;
     } finally { this.clip = keep; }
   }
+  /** Dán vào nhiều vùng chọn cùng lúc (như Excel): vùng nào có kích thước là bội số của khối đã sao chép thì
+   *  lặp khối phủ kín vùng (vd. sao chép 1 ô → dán vào cả vùng/ nhiều ô Ctrl+chọn), vùng khác thì dán một lần ở góc trên-trái.
+   *  `text` null = dán từ phần đã sao chép trong sổ (giữ công thức tương đối, định dạng). Cả lần dán là một bước Hoàn tác.
+   *  Trả về các vùng đã dán. */
+  pasteInto(s: number, targets: Range[], text: string | null): Range[] {
+    let h: number, w: number, rows: string[][] = [];
+    const cl = this.clip;
+    if (text === null) {
+      if (!cl || !this.sheetIds().includes(cl.sheet)) return [];
+      const src = this.clampToUsed(cl.sheet, cl.range);
+      h = src.r2 - src.r1 + 1; w = src.c2 - src.c1 + 1;
+      if (cl.cut && targets.length > 1) throw new Error('Không thể dán phần đã cắt vào nhiều vùng cùng lúc. Hãy chọn một ô hoặc một vùng.');
+    } else {
+      rows = parseTSV(text);
+      if (!rows.length) return [];
+      h = rows.length; w = Math.max(...rows.map((x) => x.length));
+    }
+    const cut = text === null && !!cl?.cut;
+    const u = this.used(s);
+    const plan: { at: Range; ni: number; nj: number }[] = [];
+    let tiles = 0;
+    for (const t of targets) {
+      const a = { ...t };
+      // chọn cả cột/cả hàng: chỉ lặp trong vùng có dữ liệu (không dán ra cả triệu hàng)
+      if (a.r2 >= MAX_ROWS - 1 && a.r1 === 0) a.r2 = Math.max(a.r1 + h - 1, u.rows - 1);
+      if (a.c2 >= MAX_COLS - 1 && a.c1 === 0) a.c2 = Math.max(a.c1 + w - 1, u.cols - 1);
+      const H = a.r2 - a.r1 + 1, W = a.c2 - a.c1 + 1;
+      const tile = !cut && H % h === 0 && W % w === 0 && (H > h || W > w);
+      const ni = tile ? H / h : 1, nj = tile ? W / w : 1;
+      tiles += ni * nj;
+      plan.push({ at: { r1: a.r1, c1: a.c1, r2: a.r1 + ni * h - 1, c2: a.c1 + nj * w - 1 }, ni, nj });
+    }
+    if (tiles > 20000) throw new Error('Vùng dán quá lớn: khối đã sao chép phải lặp hơn 20.000 lần. Hãy chọn vùng nhỏ hơn.');
+    const out: Range[] = [];
+    const n0 = this.past.length, keep = this.clip;
+    try { this.group(() => {
+      for (const p of plan) {
+        if (text === null) {
+          for (let i = 0; i < p.ni; i++) for (let j = 0; j < p.nj; j++) {
+            const g = this.paste(s, p.at.r1 + i * h, p.at.c1 + j * w);
+            if (!g) continue;
+            out.push(p.at);
+            // các lần lặp sau sao chép từ khối vừa dán (nguồn có thể đã bị ghi đè khi vùng đích chồng lên nguồn)
+            if (!cut) this.clip = { sheet: s, range: g, cut: false };
+          }
+          if (!cut) this.clip = keep;
+        } else {
+          const big = p.ni === 1 && p.nj === 1 ? rows : Array.from({ length: p.ni * h }, (_, i) => Array.from({ length: p.nj * w }, (_, j) => rows[i % h][j % w] ?? ''));
+          if (this.pasteRows(s, p.at.r1, p.at.c1, big)) out.push(p.at);
+        }
+      }
+    }); } catch (e) {
+      // một vùng bị chặn (bảo vệ, vượt giới hạn…): hoàn lại phần đã dán, không để dán dở
+      if (this.past.length > n0) { this.undo(); this.future.pop(); }
+      throw e;
+    } finally { if (!cut) this.clip = keep; }
+    return out.filter((g, i) => out.indexOf(g) === i);
+  }
   pasteText(s: number, r: number, c: number, text: string): Range | null {
-    const rows = parseTSV(text);
+    return this.pasteRows(s, r, c, parseTSV(text));
+  }
+  private pasteRows(s: number, r: number, c: number, rows: string[][]): Range | null {
     if (!rows.length) return null;
     const w = Math.max(...rows.map((x) => x.length));
     if (this.meta(s).protect) this.guard(s, 'edit', { r1: r, c1: c, r2: Math.min(MAX_ROWS - 1, r + rows.length - 1), c2: Math.min(MAX_COLS - 1, c + w - 1) });
@@ -3630,7 +3690,7 @@ function colLetters(c: number) {
   return s;
 }
 export interface SheetJSON {
-  name: string; cells: unknown[][]; styles: unknown[]; colW?: [number, number][]; rowH?: [number, number][];
+  name: string; cells: unknown[][]; styles: unknown[]; colW?: [number, number][]; rowH?: [number, number][]; rowCustom?: number[];
   freeze?: { rows: number; cols: number }; colDef?: number; rowDef?: number; hiddenRows?: number[];
   hiddenCols?: number[]; breaks?: { rows: number[]; cols: number[] }; tabColor?: string; state?: 'hidden' | 'veryHidden'; codeName?: string; udf?: [number, number, unknown][];
   merges?: Range[]; cf?: CFRule[]; dv?: DVRule[]; filter?: SheetFilter | null;

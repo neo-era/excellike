@@ -270,7 +270,7 @@ export class Backstage {
       q('opt-author').onchange = () => setAuthorName(q<HTMLInputElement>('opt-author').value);
       q('opt-errchk').onchange = () => { app.grid.errCheck = q<HTMLInputElement>('opt-errchk').checked; try { localStorage.setItem('xl-errchk', app.grid.errCheck ? '1' : '0'); } catch { /* bỏ qua */ } app.grid.invalidate(); };
       q<HTMLSelectElement>('opt-lang').value = lang();
-      q('opt-lang').onchange = async () => { setLang(q<HTMLSelectElement>('opt-lang').value as Lang); await app.saveNow(false); location.reload(); };
+      q('opt-lang').onchange = async () => { setLang(q<HTMLSelectElement>('opt-lang').value as Lang); await app.saveNow(false); app.reload(); };
     }
   }
   /** Trang đầu: Gần đây / Ưa thích / Được chia sẻ + ô Tìm tệp như Excel 365 */

@@ -555,6 +555,17 @@ export const EN2: Record<string, string> = {
   'bút cảm ứng': 'pen input',
   'Office Store': 'Office Store',
   'Microsoft Forms': 'Microsoft Forms',
+  // 1.1.5
+  'Chuyển giao diện sang English': 'Switch interface to English',
+  'Chuyển giao diện sang Tiếng Việt': 'Switch interface to Vietnamese',
+  'Lề trái': 'Left margin',
+  'Lề phải': 'Right margin',
+  'Lề trên': 'Top margin',
+  'Lề dưới': 'Bottom margin',
+  'Không thể dán phần đã cắt vào nhiều vùng cùng lúc. Hãy chọn một ô hoặc một vùng.': 'You can\'t paste cut cells into multiple selections. Select a single cell or range.',
+  'Vùng dán quá lớn: khối đã sao chép phải lặp hơn 20.000 lần. Hãy chọn vùng nhỏ hơn.': 'The paste area is too large: the copied block would repeat more than 20,000 times. Select a smaller area.',
+  'Sổ làm việc chưa được lưu thành tệp. Bản nháp vẫn được giữ trong mục Gần đây.': 'This workbook hasn\'t been saved to a file yet. The draft is kept under Recent.',
+  'Sổ làm việc có thay đổi chưa lưu ra tệp. Bản nháp vẫn được giữ trong mục Gần đây.': 'This workbook has changes that haven\'t been saved to a file. The draft is kept under Recent.',
 };
 
 /** Mẫu có {0}, {1}… */
@@ -615,6 +626,8 @@ export const PAT2: [string, string][] = [
   ['· {0} bình luận', '· {0} comments'],
   ['ExcelLike {0}: Tên vùng, Ghi chú & Chú thích, Nhóm hàng/cột & Tổng phụ, Văn bản thành Cột, Loại bỏ Trùng lặp, Bảng (Ctrl+T) với tham chiếu có cấu trúc, mảng động FILTER/SORT/UNIQUE, Truy tìm Ô Tiền lệ/Phụ thuộc.', 'ExcelLike {0}: Defined Names, Notes & Comments, Group & Subtotal, Text to Columns, Remove Duplicates, Tables (Ctrl+T) with structured references, dynamic arrays FILTER/SORT/UNIQUE, Trace Precedents/Dependents.'],
   ['Không tạo được từ mẫu: {0}', 'Could not create from template: {0}'],
+  ['Lưu “{0}” thành tệp .xlsx?', 'Save "{0}" as an .xlsx file?'],
+  ['Sổ tính “{0}” chưa được lưu thành tệp. Chọn Lưu thành… để lưu tệp .xlsx trên máy. Bản nháp vẫn được giữ trong app (mục Gần đây).', 'Workbook "{0}" hasn\'t been saved to a file yet. Choose Save As… to save an .xlsx file on your device. The draft is kept in the app (under Recent).'],
 ];
 
 /** Mẫu mà tham số phải dịch được (là nhãn giao diện); nếu không thì giữ nguyên tiếng Việt để khỏi lẫn hai thứ tiếng */

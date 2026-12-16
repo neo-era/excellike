@@ -51,6 +51,17 @@ async function boot() {
       const w = finishImport(app.wb, rec!.data as any);
       if (w.length) app.toast('Lưu ý khi mở tệp: ' + w.join(' '), 'err');
       app.charts?.sync();
+      // hàng có chữ xuống dòng bị che (tệp không lưu chiều cao, hoặc phông đo khác): giãn cho vừa như Excel.
+      // Đo theo từng lô (không treo giao diện với tệp lớn), trang đang xem trước; phông chưa tải xong thì đo lại một lần khi tải xong.
+      const custom = new Map<string, number[]>(((rec!.data as any).sheets ?? []).map((x: any) => [x.name, x.rowCustom ?? []]));
+      const fit = async () => {
+        const ids = [app.grid.sheet, ...app.wb.sheetIds().filter((id) => id !== app.grid.sheet)];
+        let n = 0;
+        for (const id of ids) if (app.wb.sheetIds().includes(id)) n += await app.grid.fitRowsOnOpen(id, new Set<number>(custom.get(app.wb.sheetName(id)) ?? []));
+        if (n) { app.grid.invalidate(); void app.saveNow(false); }
+      };
+      const fontsPending = !!document.fonts && document.fonts.status !== 'loaded';
+      fit().catch((e) => console.warn('fitRowsOnOpen', e)).then(() => { if (fontsPending) document.fonts.ready.then(() => fit()).catch(() => {}); });
       app.grid.invalidate();
       void app.saveNow(false);
     }).catch((e) => console.error('finishImport: ' + e));

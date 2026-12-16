@@ -118,7 +118,11 @@ export class Grid {
       if (e.ctrlKey && e.shiftKey) { e.preventDefault(); this.scroller.scrollLeft += (e.deltaY || e.deltaX); return; }
       if (e.ctrlKey) { e.preventDefault(); this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); }
     }, { passive: false });
-    wb.onChange(() => { this.updateExtent(); this.invalidate(); });
+    wb.onChange(() => {
+      // trang đang xem vừa bị xóa (Xóa trang tính, Hoàn tác “Chèn trang”, macro…): chuyển sang trang hiển thị đầu tiên trước khi vẽ
+      if (!this.wb.sheetIds().includes(this.sheet)) { const v = this.wb.visibleSheetIds(); this.setSheet(v[0] ?? this.wb.sheetIds()[0]); }
+      this.updateExtent(); this.invalidate();
+    });
     this.layout();
   }
 
@@ -680,7 +684,7 @@ export class Grid {
    */
   private manualH = new Map<string, number>();
   changeColWidths(cols: number[], apply: () => void) {
-    const s = this.sheet, u = this.wb.used(s), m = this.m;
+    const s = this.sheet, u = this.wb.used(s);
     const set = new Set(cols);
     const rows: number[] = [];
     const rmax = Math.min(u.rows, 20000);
@@ -688,13 +692,24 @@ export class Grid {
       if (this.wb.isRowHidden(s, r)) continue;
       for (const c of set) {
         if (c >= u.cols) continue;
-        const g = this.wb.mergeAt(s, r, c);
-        if (g && g.r1 !== g.r2) continue; // ô gộp nhiều hàng: Excel không tự khớp
-        const ar = g ? g.r1 : r, ac = g ? g.c1 : c;
-        if (!this.wb.style(s, ar, ac)?.wr || !this.wb.rawText(s, ar, ac)) continue;
-        rows.push(r); break;
+        if (this.wrapAt(s, r, c)) { rows.push(r); break; }
       }
     }
+    this.refitRows(rows, apply);
+  }
+  /** ô (r, c) có chữ xuống dòng cần tự khớp chiều cao (bỏ ô gộp nhiều hàng như Excel) */
+  private wrapAt(s: number, r: number, c: number) {
+    const g = this.wb.mergeAt(s, r, c);
+    if (g && g.r1 !== g.r2) return false;
+    const ar = g ? g.r1 : r, ac = g ? g.c1 : c;
+    return !!this.wb.style(s, ar, ac)?.wr && !!this.wb.rawText(s, ar, ac);
+  }
+  /**
+   * Chạy apply (đổi độ rộng cột, sửa ô…) rồi chỉnh chiều cao các hàng cho vừa chữ, trong cùng một bước Hoàn tác:
+   * hàng đang vừa khít chữ (tự động) co/giãn theo; hàng đặt cao tay chỉ giãn khi thiếu chỗ (nhớ chiều cao cũ để co về).
+   */
+  refitRows(rows: number[], apply: () => void) {
+    const s = this.sheet, m = this.m;
     const def = m.rowH.def;
     const old = rows.map((r) => this.neededHeight(r));
     this.wb.group(() => {
@@ -704,7 +719,6 @@ export class Grid {
         const cur = m.rowH.get(r), now = Math.max(def, this.neededHeight(r));
         const key = s + ':' + r, floor = this.manualH.get(key);
         const auto = Math.abs(cur - Math.max(def, old[i])) <= 1;
-        // hàng đặt cao tay bị giãn để vừa chữ: nhớ chiều cao cũ để khi nới cột chỉ co về đúng mức đó
         if (!auto && now > cur) this.manualH.set(key, cur);
         const target = auto ? Math.max(now, floor ?? 0) : Math.max(cur, now);
         if (auto && floor !== undefined && now <= floor) this.manualH.delete(key);
@@ -713,6 +727,33 @@ export class Grid {
       if (list.length) this.wb.setSizes(s, 'r', list);
     });
     this.layout();
+  }
+  /** sau khi mở tệp: hàng không đặt cao tay (customHeight) có chữ xuống dòng bị che → giãn cho vừa (như Excel); không ghi Hoàn tác */
+  async fitRowsOnOpen(s: number, custom: Set<number>) {
+    const lim = Math.min(this.wb.used(s).rows, 200000);
+    let n = 0;
+    for (let r = 0; r < lim;) {
+      if (!this.wb.sheetIds().includes(s)) return n; // trang bị xóa giữa chừng
+      const m = this.wb.meta(s), u = this.wb.used(s), end = Math.min(lim, r + 1500);
+      let grew = 0;
+      const keep = this.sheet;
+      try {
+        this.sheet = s; // neededHeight đo theo trang đang xét
+        for (; r < end; r++) {
+          if (custom.has(r) || this.wb.isRowHidden(s, r)) continue;
+          let wrap = false;
+          for (let c = 0; c < Math.min(u.cols, 200) && !wrap; c++) wrap = this.wrapAt(s, r, c);
+          if (!wrap) continue;
+          const need = this.neededHeight(r), cur = m.rowH.get(r);
+          // chỉ khi chữ bị che rõ (thiếu hơn nửa dòng): khác biệt đo phông nhỏ giữa ExcelLike và Excel không làm đổi bố cục
+          if (need > cur + 10) { m.rowH.set(r, need); grew++; }
+        }
+      } finally { this.sheet = keep; }
+      n += grew;
+      if (grew && s === this.sheet) { this.layout(); this.invalidate(); }
+      if (r < lim) await new Promise((res) => setTimeout(res, 0)); // nhường luồng giao diện giữa các lô
+    }
+    return n;
   }
   neededHeight(r: number) {
     const ctx = this.ctx, u = this.wb.used(this.sheet);
@@ -728,12 +769,17 @@ export class Grid {
       const m = this.wb.mergeAt(this.sheet, r, c);
       const w = m ? this.m.colW.offset(m.c2 + 1) - this.m.colW.offset(m.c1) : this.m.colW.get(c);
       let lines = 0;
+      const room = w - 8;
       for (const para of d.text.split('\n')) {
-        let line = '';
         lines++;
+        if (ctx.measureText(para).width <= room) continue; // cả đoạn vừa một dòng: khỏi tách từ
+        // cộng dồn bề rộng từng từ (đo mỗi từ một lần) thay vì đo lại cả dòng sau mỗi từ
+        let lw = 0, has = false;
         for (const word of para.split(/(\s+)/)) {
-          const t = line + word;
-          if (ctx.measureText(t).width > w - 8 && line.trim()) { lines++; line = word.trimStart(); } else line = t;
+          if (!word) continue;
+          const ww = ctx.measureText(word).width;
+          if (lw + ww > room && has) { lines++; const t = word.trimStart(); lw = t ? ctx.measureText(t).width : 0; has = !!t.trim(); }
+          else { lw += ww; if (word.trim()) has = true; }
         }
       }
       need = Math.max(need, Math.ceil(lines * px * 1.22 + 4));

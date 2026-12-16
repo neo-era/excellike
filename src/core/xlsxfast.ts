@@ -138,7 +138,7 @@ export function parseStyles(xml: string): XfModel[] {
 
 // ---------- dữ liệu ô ----------
 export interface FastCell { r: number; c: number; s: number; t: string; v: string | null; f: { text: string | null; t?: string; si?: string; ref?: string } | null; inline: string | null; cm?: string }
-export interface FastRow { r: number; ht?: number; hidden?: boolean; lv?: number; collapsed?: boolean }
+export interface FastRow { r: number; ht?: number; hidden?: boolean; lv?: number; collapsed?: boolean; custom?: boolean }
 const A1 = /^([A-Z]+)(\d+)$/;
 function a1(ref: string): { r: number; c: number } | null {
   const m = A1.exec(ref);
@@ -172,8 +172,9 @@ export function takeSheetData(xml: string): { xml: string; cells: FastCell[]; ro
     const r = rAttr ? +rAttr - 1 : lastR + 1;
     lastR = r;
     const ht = attr1(ra, 'ht'), hid = attr1(ra, 'hidden'), lv = attr1(ra, 'outlineLevel'), col = attr1(ra, 'collapsed');
+    const cust = attr1(ra, 'customHeight'), isCust = cust === '1' || cust === 'true';
     const isHid = hid === '1' || hid === 'true', isCol = col === '1' || col === 'true';
-    if (ht !== undefined || isHid || (lv && +lv > 0) || isCol) rows.push({ r, ht: ht !== undefined ? +ht : undefined, hidden: isHid, lv: lv ? +lv : undefined, collapsed: isCol || undefined });
+    if (ht !== undefined || isHid || (lv && +lv > 0) || isCol) rows.push({ r, ht: ht !== undefined ? +ht : undefined, hidden: isHid, lv: lv ? +lv : undefined, collapsed: isCol || undefined, custom: isCust || undefined });
     const inner = rm[2];
     if (!inner) continue;
     cellRe.lastIndex = 0;

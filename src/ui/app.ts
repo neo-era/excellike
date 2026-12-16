@@ -37,7 +37,7 @@ const isTouch = () => matchMedia('(pointer: coarse)').matches;
 const COMPACT = '(max-width: 760px), (max-height: 520px)';
 import { VERSION } from './version';
 import { applyTemplate } from './templates';
-import { tr } from './i18n';
+import { tr, lang, setLang } from './i18n';
 import { formatValue, NF_SHORTCUT } from '../core/numfmt';
 import { comboOf, keyFor } from './keymap';
 import { formatCellsDialog } from './fmtcells';
@@ -1235,7 +1235,7 @@ export class App {
   }
   /** Đang chuyển sang sổ khác: không ghi gì thêm (tránh ghi đè “sổ mở gần nhất” bằng sổ cũ) */
   private leaving = false;
-  private reload() { this.leaving = true; clearTimeout(this.saveTimer); location.reload(); }
+  reload() { this.leaving = true; clearTimeout(this.saveTimer); location.reload(); }
   private opening = false;
   async openPicked(picked: { file: File; handle?: any }) {
     const { file, handle } = picked;
@@ -1343,9 +1343,19 @@ export class App {
   }
   /** Có thay đổi chưa ghi vào tệp .xlsx đang mở (được lưu kèm sổ nháp nên còn sau khi mở lại app) */
   fileDirty = false;
+  /** có cần hỏi lưu khi đóng: tệp đang mở có thay đổi chưa ghi, hoặc sổ mới có dữ liệu mà chưa từng lưu ra tệp */
+  needSavePrompt() {
+    if (!this.fileDirty) return false;
+    if (this.fileName) return true;
+    return this.wb.sheetIds().some((id) => { const u = this.wb.used(id); return u.rows > 0 && u.cols > 0; });
+  }
   private bindDesktop() {
     const d = desk();
-    if (!d) return;
+    if (!d) {
+      // bản web: đóng thẻ/trình duyệt khi sổ chưa lưu ra tệp → trình duyệt hỏi xác nhận (bản nháp vẫn còn trong mục Gần đây)
+      window.addEventListener('beforeunload', (e) => { if (!this.leaving && this.needSavePrompt()) { e.preventDefault(); e.returnValue = ''; } });
+      return;
+    }
     document.documentElement.classList.add('desktop');
     d.onOpen((f: any) => this.openPicked(deskToPicked(f)));
     d.startupFile().then((f: any) => { if (f) this.openPicked(deskToPicked(f)); });
@@ -1359,11 +1369,12 @@ export class App {
     try {
       if (this.ed.isEditing()) this.ed.commit(0, 0);
       await this.saveNow(false);
-      if (!(this.fileDirty && this.fileName)) { d.closeOk(); return; }
+      if (!this.needSavePrompt()) { d.closeOk(); return; }
       d.closePending();
-      const xlsx = this.bookFileOk();
+      const xlsx = !!this.fileName && this.bookFileOk();
       const body = h('p', {}, xlsx
         ? `Sổ tính có thay đổi chưa lưu vào tệp “${this.fileName}”. Bản nháp vẫn được giữ trong app, nhưng tệp trên máy sẽ chưa có các thay đổi này.`
+        : !this.fileName ? `Sổ tính “${this.wb.name}” chưa được lưu thành tệp. Chọn Lưu thành… để lưu tệp .xlsx trên máy. Bản nháp vẫn được giữ trong app (mục Gần đây).`
         : `Sổ tính mở từ “${this.fileName}” có thay đổi chưa lưu ra tệp. Chọn Lưu để lưu thành tệp .xlsx mới (tệp gốc không bị ghi đè). Bản nháp vẫn được giữ trong app.`);
       let done = false;
       openDialog(xlsx ? `Lưu thay đổi vào “${this.fileName}”?` : 'Lưu thay đổi thành tệp .xlsx?', body, [
@@ -1437,13 +1448,13 @@ export class App {
     return t;
   }
   private pasteAt(text: string | null) {
-    const { ar, ac } = this.grid.sel;
+    const sh = this.grid.sheet, areas = this.grid.ranges();
     this.safe(() => {
-      let g: Range | null;
-      if (this.wb.clip && (text === null || normalizeNL(text) === normalizeNL(this.lastCopyText))) g = this.wb.withHeaders(this.grid.sheet, () => this.wb.paste(this.grid.sheet, ar, ac));
-      else if (text) g = this.wb.withHeaders(this.grid.sheet, () => this.wb.lazy(() => this.wb.pasteText(this.grid.sheet, ar, ac, text)));
-      else g = null;
-      if (g) this.grid.selectRange(g);
+      const fromClip = !!this.wb.clip && (text === null || normalizeNL(text) === normalizeNL(this.lastCopyText));
+      if (!fromClip && !text) return;
+      // dán vào mọi vùng đang chọn (Ctrl+chọn nhiều ô/vùng): khối được lặp phủ kín vùng nếu vừa bội số, như Excel
+      const done = this.wb.withHeaders(sh, () => fromClip ? this.wb.pasteInto(sh, areas, null) : this.wb.lazy(() => this.wb.pasteInto(sh, areas, text)));
+      if (done.length === 1 && areas.length === 1) this.grid.selectRange(done[0]);
     });
     this.grid.invalidate();
   }
@@ -1568,8 +1579,12 @@ export class App {
       return;
     }
     this.safe(() => {
-      this.wb.removeSheet(id);
-      if (id === this.grid.sheet) this.grid.setSheet(this.wb.visibleSheetIds()[0]);
+      // như Excel: xóa trang đang xem thì sang trang kế bên (bên phải, hết thì bên trái)
+      const vis = this.wb.visibleSheetIds(), k = vis.indexOf(id);
+      const next = vis[k + 1] ?? vis[k - 1];
+      const was = this.grid.sheet, cur = id === was && next !== undefined;
+      if (cur) this.grid.setSheet(next); // sang trang kế bên trước khi xóa
+      try { this.wb.removeSheet(id); } catch (e) { if (cur) this.grid.setSheet(was); throw e; }
       this.renderSheets(); this.syncSelection();
       this.toast(`Đã xóa trang tính “${n}”.`, 'ok', { label: 'Hoàn tác', act: () => this.undo() });
     });
@@ -2056,6 +2071,15 @@ export class App {
   private bindInstall() {
     window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); this.installEvt = e; $('#btn-install').hidden = false; });
     $('#btn-install').onclick = () => this.install();
+    // nút đổi nhanh ngôn ngữ giao diện trên thanh tiêu đề (cũng có ở Tệp ▸ Tùy chọn ▸ Ngôn ngữ)
+    const lb = $('#btn-lang') as HTMLButtonElement | null;
+    if (lb) {
+      const en = lang() === 'en';
+      lb.textContent = en ? 'VI' : 'EN';
+      const t = en ? 'Chuyển giao diện sang Tiếng Việt' : 'Chuyển giao diện sang English';
+      lb.title = t; lb.setAttribute('aria-label', t);
+      lb.onclick = async () => { if (this.ed.isEditing()) this.ed.commit(0, 0); setLang(en ? 'vi' : 'en'); await this.saveNow(false); this.reload(); };
+    }
     window.addEventListener('appinstalled', () => { $('#btn-install').hidden = true; this.toast('Đã cài ExcelLike.', 'ok'); });
   }
   async install() {
@@ -2744,7 +2768,11 @@ export class App {
   writeInput(r: number, c: number, v: string) {
     const list = this.sheetsTarget();
     let grew = false;
-    this.wb.group(() => { for (const sh of list) { this.wb.lazy(() => this.wb.setInput(sh, r, c, v)); if (this.wb.afterEdit(sh, r, c)) grew = true; } });
+    const run = () => this.wb.group(() => { for (const sh of list) { this.wb.lazy(() => this.wb.setInput(sh, r, c, v)); if (this.wb.afterEdit(sh, r, c)) grew = true; } });
+    // ô xuống dòng: hàng tự giãn/co theo chữ vừa gõ (cùng một bước Hoàn tác)
+    const g = this.wb.mergeAt(this.grid.sheet, r, c);
+    if (this.wb.style(this.grid.sheet, g ? g.r1 : r, g ? g.c1 : c)?.wr && !(g && g.r1 !== g.r2) && !this.wb.isRowHidden(this.grid.sheet, r)) this.grid.refitRows([r], run);
+    else run();
     if (grew) { this.grid.invalidate(); this.syncTableTab(); }
   }
   /** Truy tìm Ô Tiền lệ / Phụ thuộc: mỗi lần bấm thêm một cấp (như Excel) */
@@ -2977,11 +3005,11 @@ export class App {
   private closeBook() {
     if (this.ed.isEditing()) this.ed.commit(0, 0);
     const go = () => { sessionStorage.setItem('xl-warn-closed', this.wb.name); this.newBook(); };
-    if (!(this.fileDirty && this.fileName)) { go(); return; }
-    openDialog(`Lưu thay đổi vào “${this.fileName}”?`, h('p', {}, 'Sổ làm việc có thay đổi chưa lưu ra tệp. Bản nháp vẫn được giữ trong mục Gần đây.'), [
+    if (!this.needSavePrompt()) { go(); return; }
+    openDialog(this.fileName ? `Lưu thay đổi vào “${this.fileName}”?` : `Lưu “${this.wb.name}” thành tệp .xlsx?`, h('p', {}, this.fileName ? 'Sổ làm việc có thay đổi chưa lưu ra tệp. Bản nháp vẫn được giữ trong mục Gần đây.' : 'Sổ làm việc chưa được lưu thành tệp. Bản nháp vẫn được giữ trong mục Gần đây.'), [
       { label: 'Không lưu', kind: 'danger', act: () => go() },
       { label: 'Hủy', act: () => {} },
-      { label: 'Lưu', kind: 'primary', act: () => { this.saveXlsx(false).then((ok) => { if (ok) go(); }); } },
+      { label: this.fileName ? 'Lưu' : 'Lưu thành…', kind: 'primary', act: () => { this.saveXlsx(false).then((ok) => { if (ok) go(); }); } },
     ]);
   }
   /** Chỉ báo trên thanh trạng thái: Mở rộng Vùng chọn / Thêm vào Vùng chọn / Chế độ End / Chổi định dạng */
